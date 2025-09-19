@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Analytics Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        .loader {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #3498db;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 text-gray-800">
+
+    <div class="container mx-auto p-4 md:p-8">
+        <header class="text-center mb-8">
+            <h1 class="text-4xl font-bold text-gray-900">Analytics AI</h1>
+            <p class="text-lg text-gray-600 mt-2">Turn your plain-English questions into data insights.</p>
+        </header>
+
+        <!-- Input Section -->
+        <div class="bg-white p-6 rounded-xl shadow-md max-w-3xl mx-auto">
+            <label for="query-input" class="block text-sm font-medium text-gray-700 mb-2">Ask a question about your data:</label>
+            <textarea id="query-input" rows="3" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition" placeholder="e.g., “Show total revenue by month for 2024”"></textarea>
+            <div class="mt-4 flex justify-between items-center">
+                <div id="example-queries" class="text-sm text-gray-500">
+                    <strong>Try:</strong>
+                    <button class="ml-2 text-blue-600 hover:underline" onclick="setQuery('What are the top 5 product categories by sales?')">Top categories</button>
+                    <button class="ml-2 text-blue-600 hover:underline" onclick="setQuery('Show total sales by country')">Sales by country</button>
+                </div>
+                <button id="submit-btn" class="bg-blue-600 text-white font-semibold px-6 py-2 rounded-lg hover:bg-blue-700 transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
+                    Generate Insight
+                </button>
+            </div>
+        </div>
+
+        <!-- Data Sources -->
+        <div class="max-w-3xl mx-auto mt-6 text-center p-4 bg-white rounded-xl shadow-md">
+            <h2 class="text-md font-semibold text-gray-700">Connected Data Sources</h2>
+            <p class="text-sm text-gray-500 mb-2">You can ask questions based on the following datasets:</p>
+            <div class="flex justify-center flex-wrap gap-x-4 gap-y-2">
+                <a href="https://www.kaggle.com/datasets/jackdaoud/marketing-data" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline text-sm font-medium">Marketing Data</a>
+                <a href="https://www.kaggle.com/datasets/mohammadtalib786/retail-sales-dataset" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline text-sm font-medium">Retail Sales Dataset</a>
+                <a href="https://www.kaggle.com/datasets/carrie1/ecommerce-data" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline text-sm font-medium">eCommerce Data</a>
+            </div>
+        </div>
+
+        <!-- Loading and Error State -->
+        <div id="loader" class="text-center py-10 hidden">
+            <div class="loader inline-block"></div>
+            <p class="mt-4 text-gray-600">Generating insights... This might take a moment.</p>
+        </div>
+        <div id="error-message" class="text-center py-10 hidden bg-red-100 text-red-700 p-4 rounded-lg max-w-3xl mx-auto mt-6"></div>
+
+
+        <!-- Results Section -->
+        <div id="results-container" class="mt-8 max-w-7xl mx-auto hidden">
+            
+            <!-- Generated SQL -->
+            <div class="bg-white p-6 rounded-xl shadow-md mb-6">
+                <h3 class="text-lg font-semibold text-gray-800 mb-2">Generated SQL Query</h3>
+                <div class="bg-gray-900 text-white p-4 rounded-lg">
+                    <pre><code id="sql-query" class="language-sql"></code></pre>
+                </div>
+                <p class="text-xs text-gray-500 mt-2">For security, queries are read-only and limited to 100 results.</p>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <!-- Chart -->
+                <div class="lg:col-span-2 bg-white p-6 rounded-xl shadow-md">
+                     <h3 id="chart-title" class="text-xl font-semibold text-gray-800 mb-4 text-center"></h3>
+                    <canvas id="results-chart"></canvas>
+                </div>
+                
+                <!-- Table -->
+                <div class="bg-white p-6 rounded-xl shadow-md">
+                     <h3 id="table-title" class="text-xl font-semibold text-gray-800 mb-4 text-center"></h3>
+                    <div id="results-table" class="overflow-x-auto max-h-96"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const queryInput = document.getElementById('query-input');
+        const submitBtn = document.getElementById('submit-btn');
+        const loader = document.getElementById('loader');
+        const errorMessage = document.getElementById('error-message');
+        const resultsContainer = document.getElementById('results-container');
+        const sqlQueryElem = document.getElementById('sql-query');
+        const chartTitle = document.getElementById('chart-title');
+        const tableTitle = document.getElementById('table-title');
+        const resultsTable = document.getElementById('results-table');
+        const chartCanvas = document.getElementById('results-chart');
+        
+        let chartInstance;
+
+        // --- MOCK DATABASE DATA ---
+        // This simulates the data that would be returned from running the SQL query.
+        const mockData = {
+            "top_categories": {
+                queryKeywords: ["top", "category", "sales"],
+                title: "Top Product Categories by Sales",
+                data: [
+                    { "ProductCategory": "Electronics", "TotalSales": 75980.50 },
+                    { "ProductCategory": "Clothing", "TotalSales": 61230.75 },
+                    { "ProductCategory": "Books", "TotalSales": 45670.20 },
+                    { "ProductCategory": "Home Goods", "TotalSales": 39820.00 },
+                    { "ProductCategory": "Beauty", "TotalSales": 31100.90 }
+                ]
+            },
+            "sales_by_country": {
+                queryKeywords: ["sales", "country"],
+                title: "Total Sales by Country",
+                data: [
+                    { "Country": "United Kingdom", "TotalSales": 540210.50 },
+                    { "Country": "Germany", "TotalSales": 98450.75 },
+                    { "Country": "France", "TotalSales": 87650.20 },
+                    { "Country": "Australia", "TotalSales": 76540.00 },
+                    { "Country": "Netherlands", "TotalSales": 65430.90 }
+                ]
+            }
+        };
+
+        // --- GEMINI API INTEGRATION ---
+        const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=`;
+        // IMPORTANT: PASTE YOUR GOOGLE AI STUDIO API KEY HERE
+        const apiKey = "AIzaSyDjiveyCPz28pEWJc3dpe6uxNsl0eiBd3c";
+
+        const systemPrompt = `
+You are an expert SQL analyst. Your task is to convert a user's plain-English question into a valid, safe SQLite query based on a potential database schema derived from marketing, retail, or eCommerce data.
+
+POTENTIAL DATABASE SCHEMA (use common sense to select tables and columns):
+- A 'sales' or 'orders' table is likely present with columns like 'TransactionID', 'InvoiceNo', 'Quantity', 'Price', 'TotalAmount', 'OrderDate', 'CustomerID'.
+- A 'customers' table might exist with 'CustomerID', 'Country', 'Age', 'Gender', 'Education'.
+- A 'products' table could have 'ProductID', 'ProductCode', 'Description', 'ProductCategory', 'Price'.
+
+RULES:
+1.  **Safety First**: ONLY generate SELECT statements. Never generate INSERT, UPDATE, DELETE, DROP, or any other modification statements.
+2.  **Be Creative but Grounded**: You must infer the table and column names based on the user's question and the likely schema. For example, a question about "revenue" should use a column like 'TotalAmount' or calculate it from 'Quantity * Price'. A question about "top products" should look for 'ProductCategory' or 'Description'.
+3.  **Limit Results**: ALWAYS include 'LIMIT 100' at the end of every query.
+4.  **Dates**: Assume date columns are text in a format like 'YYYY-MM-DD' or 'MM/DD/YYYY HH:MI'. Use SQLite date functions like strftime() for grouping.
+5.  **JOINs**: If the query requires information from multiple logical tables (e.g., customer details and their orders), assume a JOIN on a common key like 'CustomerID'.
+6.  **Response Format**: You MUST respond with a single, minified JSON object containing two keys:
+    - "sql": A string containing the generated SQL query.
+    - "chart": An object with "type" (e.g., 'bar', 'line', 'pie') and a "title" for the visualization. The title should summarize the query's goal.
+
+Example User Question: "What are the top 5 product categories by total sales?"
+Example JSON Response:
+{"sql":"SELECT ProductCategory, SUM(TotalAmount) as TotalSales FROM sales GROUP BY ProductCategory ORDER BY TotalSales DESC LIMIT 5;","chart":{"type":"bar","title":"Top 5 Product Categories by Sales"}}
+`;
+        
+        submitBtn.addEventListener('click', handleQuery);
+
+        function setQuery(query) {
+            queryInput.value = query;
+        }
+        
+        async function handleQuery() {
+            const userQuery = queryInput.value.trim();
+            if (!userQuery) {
+                showError("Please enter a question.");
+                return;
+            }
+
+            // UI state updates
+            loader.classList.remove('hidden');
+            resultsContainer.classList.add('hidden');
+            errorMessage.classList.add('hidden');
+            submitBtn.disabled = true;
+
+            // API Key Check for local development
+            if (apiKey === "" || apiKey === "YOUR_API_KEY_HERE") {
+                showError("API Key not found. Please get a key from Google AI Studio and add it to the apiKey constant in the script.");
+                loader.classList.add('hidden');
+                submitBtn.disabled = false;
+                return;
+            }
+
+            try {
+                // Combine the system prompt and user query into a single message for a more robust request.
+                const combinedPrompt = `${systemPrompt}\n\n---\n\nUser Question: "${userQuery}"`;
+
+                // Call the Gemini API to get SQL
+                const payload = {
+                    contents: [{ parts: [{ text: combinedPrompt }] }],
+                    generationConfig: { responseMimeType: "application/json" }
+                };
+
+                const response = await fetch(`${API_URL}${apiKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                
+                if (!response.ok) {
+                    const errorBody = await response.text();
+                    console.error("API Error Body:", errorBody);
+                    throw new Error(`API Error: ${response.status} ${response.statusText}`);
+                }
+
+                const result = await response.json();
+
+                if (!result.candidates || !result.candidates.length) {
+                    throw new Error("The model did not return a valid response. This might be due to safety filters or an issue with the prompt.");
+                }
+                
+                const jsonText = result.candidates[0].content.parts[0].text;
+                const parsedResult = JSON.parse(jsonText);
+                
+                const { sql, chart } = parsedResult;
+
+                // Basic client-side security check
+                if (!sql || !sql.trim().toUpperCase().startsWith('SELECT')) {
+                    throw new Error("Generated query is not a valid SELECT statement.");
+                }
+
+                sqlQueryElem.textContent = sql;
+                
+                // --- SIMULATE QUERY EXECUTION ---
+                // In a real app, you would send 'sql' to your backend to run it.
+                // Here, we'll find the matching mock data.
+                const lowerCaseQuery = userQuery.toLowerCase();
+                let selectedData;
+                if (mockData.top_categories.queryKeywords.every(k => lowerCaseQuery.includes(k))) {
+                    selectedData = mockData.top_categories.data;
+                } else if (mockData.sales_by_country.queryKeywords.every(k => lowerCaseQuery.includes(k))) {
+                    selectedData = mockData.sales_by_country.data;
+                } else {
+                    // Fallback for demo purposes
+                    selectedData = mockData.sales_by_country.data; 
+                    console.warn("No specific mock data found, using default.");
+                }
+
+                // Render results
+                renderTable(selectedData);
+                renderChart(selectedData, chart.type, chart.title);
+                chartTitle.textContent = chart.title;
+                tableTitle.textContent = "Data Table";
+
+
+                resultsContainer.classList.remove('hidden');
+
+            } catch (error) {
+                console.error('Error:', error);
+                showError(`An error occurred: ${error.message}. Please try a different query.`);
+            } finally {
+                // Restore UI state
+                loader.classList.add('hidden');
+                submitBtn.disabled = false;
+            }
+        }
+
+        function renderTable(data) {
+            if (!data || data.length === 0) {
+                resultsTable.innerHTML = '<p class="text-gray-500">No data to display.</p>';
+                return;
+            }
+
+            const headers = Object.keys(data[0]);
+            let tableHTML = '<table class="min-w-full divide-y divide-gray-200">';
+            
+            // Table head
+            tableHTML += '<thead class="bg-gray-50"><tr>';
+            headers.forEach(header => {
+                tableHTML += `<th scope="col" class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">${header.replace(/_/g, ' ')}</th>`;
+            });
+            tableHTML += '</tr></thead>';
+
+            // Table body
+            tableHTML += '<tbody class="bg-white divide-y divide-gray-200">';
+            data.forEach(row => {
+                tableHTML += '<tr>';
+                headers.forEach(header => {
+                    tableHTML += `<td class="px-4 py-2 whitespace-nowrap text-sm text-gray-700">${row[header]}</td>`;
+                });
+                tableHTML += '</tr>';
+            });
+            tableHTML += '</tbody></table>';
+
+            resultsTable.innerHTML = tableHTML;
+        }
+
+        function renderChart(data, type, title) {
+            if (chartInstance) {
+                chartInstance.destroy();
+            }
+
+            if (!data || data.length === 0) return;
+
+            const labels = data.map(row => Object.values(row)[0]); // First column for labels
+            const values = data.map(row => Object.values(row)[1]); // Second column for values
+
+            const ctx = chartCanvas.getContext('2d');
+            chartInstance = new Chart(ctx, {
+                type: type || 'bar', // Default to bar chart
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: title,
+                        data: values,
+                        backgroundColor: 'rgba(54, 162, 235, 0.6)',
+                        borderColor: 'rgba(54, 162, 235, 1)',
+                        borderWidth: 1,
+                        borderRadius: 4,
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: true,
+                    plugins: {
+                        legend: {
+                            display: false
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    let label = context.dataset.label || '';
+                                    if (label) {
+                                        label += ': ';
+                                    }
+                                    if (context.parsed.y !== null) {
+                                        // You can format this for currency if needed
+                                        label += new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(context.parsed.y);
+                                    }
+                                    return label;
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            ticks: {
+                                callback: function(value, index, values) {
+                                    return value.toLocaleString(); // Format y-axis labels
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        
+        function showError(message) {
+            errorMessage.textContent = message;
+            errorMessage.classList.remove('hidden');
+        }
+
+    </script>
+</body>
+</html>
+
